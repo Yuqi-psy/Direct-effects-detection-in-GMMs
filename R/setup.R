@@ -14,6 +14,7 @@ gmm_setup <- local({
       "R/mean_updates.R",
       "R/variance_updates.R",
       "R/fit_lcm.R",
+      "R/check_gmm_stall.R",
       "R/fit_gmm.R",
       "R/fit_emm.R",
       "R/tuning.R",

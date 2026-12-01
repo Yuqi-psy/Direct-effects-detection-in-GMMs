@@ -17,13 +17,11 @@ fit_lcm <- function(
     
     
     verbose = FALSE,
-    Debug = FALSE,
-    freeze_beta   = FALSE, 
-    freeze_theta  = FALSE,   
-    freeze_sigma2 = FALSE,   
+    Debug = FALSE, 
     beta_init     = NULL,   
     theta_init    = NULL,
-    sigma2_init   = NULL
+    sigma2_init   = NULL,
+    update_variances = TRUE
     
 ){
   if (Debug) browser()
@@ -102,7 +100,6 @@ fit_lcm <- function(
     omega <- update_omega(z = z_i, theta = theta, sigma2 = sigma2, n = n)
     
     # 2) Update beta (weighted GLS)  
-    if (!freeze_beta) {
       if (penalty){
 
 
@@ -140,43 +137,34 @@ fit_lcm <- function(
           Debug   = Debug
         ) 
       }
-    } else if (!is.null(beta_init)) {
-      beta <- as.matrix(beta_init)                          
-    } 
     
-    # 3) Update sigma^2 (weighted MM) 
-    if (!freeze_sigma2) {                                  
+    # 3) Update sigma^2 & theta (weighted MM) 
+    if (update_variances) {
       sigma2 <- update_sigma2(
-        y       = y_vec,
-        x       = x,
-        beta    = beta,
-        omega   = omega, 
-        sigma2  = sigma2,
-        n       = n,
+        y = y_vec,
+        x = x,
+        beta = beta,
+        omega = omega,
+        sigma2 = sigma2,
+        n = n,
         weights = w,
-        Debug   = Debug
+        Debug = Debug
       )
-    } else if (!is.null(sigma2_init)) {
-      sigma2 <- as.numeric(sigma2_init)                  
-    }
-    
-    # 4) Update theta (weighted MM) 
-    if (!freeze_theta) {                                   
+      
       th_out <- update_theta2(
-        sigma2  = sigma2,
-        omega   = omega,  
-        y       = y_vec,
-        x       = x,
-        z       = z_i,
-        beta    = beta,
-        theta   = theta,
-        n       = n,
+        sigma2 = sigma2,
+        omega = omega,
+        y = y_vec,
+        x = x,
+        z = z_i,
+        beta = beta,
+        theta = theta,
+        n = n,
         weights = w,
-        Debug   = Debug
+        Debug = Debug
       )
+      
       theta <- th_out$theta
-    } else if (!is.null(theta_init)) {
-      theta <- as.matrix(theta_init)                   
     }
     
    

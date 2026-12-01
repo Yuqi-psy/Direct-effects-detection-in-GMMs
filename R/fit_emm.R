@@ -35,9 +35,6 @@ fit_emm <- function(
     emm_m2_max_iter = 500,
     emm_m2_tol = 1e-6,
     
-    free_mode = "all",  # "pi_only","pi_beta","pi_sigma2","pi_theta",
-    # "pi_beta_sigma2","pi_beta_theta","pi_sigma2_theta",
-    # "pi_beta_sigma2_theta"(=all),"all"
     lcm_design = NULL, active_tol = 1e-04
 ){
   if (!is.null(seed)) set.seed(seed)
@@ -194,34 +191,9 @@ fit_emm <- function(
   }
   
   
-  #////////////////  free_mode  //////////////////////
-  valid_modes <- c(
-    "pi_only",
-    "pi_beta", "pi_sigma2", "pi_theta",
-    "pi_beta_sigma2", "pi_beta_theta", "pi_sigma2_theta",
-    "pi_beta_sigma2_theta",  # (= all)
-    "all"                    # alias
-  )
-  if (!free_mode %in% valid_modes) {
-    stop(sprintf("free_mode must be one of: %s", paste(valid_modes, collapse = ", ")))
-  }
-  
-  if (free_mode == "all") free_mode <- "pi_beta_sigma2_theta"
-  
-  update_pi <- TRUE
-  allow_beta   <- grepl("beta",   free_mode, fixed = TRUE)
-  allow_sigma2 <- grepl("sigma2", free_mode, fixed = TRUE)
-  allow_theta  <- grepl("theta",  free_mode, fixed = TRUE)
-  if (free_mode == "pi_only") {
-    allow_beta <- allow_sigma2 <- allow_theta <- FALSE
-  }
-  
-  logf(1,
-       "[Mode] %s | update_pi=TRUE | allow_beta=%s allow_sigma2=%s allow_theta=%s\n",
-       free_mode, allow_beta, allow_sigma2, allow_theta)
+
   logf(1, "[EMM] emm=%s | emm_beta_only=%s | m2_max_iter=%d | m2_tol=%.1e\n",
        emm, emm_beta_only, emm_m2_max_iter, emm_m2_tol)
-  #////////////////////// end free_mode //////////////////////
   
   # -- EM loop --
   ll_prev  <- ll0                
@@ -275,52 +247,6 @@ fit_emm <- function(
     }
     
     
-    if (free_mode == "pi_only") {  
-      ll_new <- loglik_GMM( Y = Y, Xi = Xi, Zi = Zi, 
-                            C = C, cov_pred = cov_pred, 
-                            params = params,  pi_ik = pi_ik,
-                            include_const = TRUE)
-      loglik_hist[iter] <- ll_new
-      
-      # ---- [KEEP] concise per-iteration report: observed ll + Δll + Nk info ----
-      ll_prev_print <- if (iter == 1L) ll0 else ll_prev
-      improv_print  <- ll_new - ll_prev_print
-      logf(1, "[EM %03d] ll=%.6f  Δll=%+.3e  minNk=%.1f maxNk=%.1f\n",
-           iter, ll_new, improv_print, minNk, maxNk)
-      
-      if (iter > 1) {
-        improv <- ll_new - ll_prev
-        if (improv < -1e-8)
-          warning(sprintf("[Iter %d] Observed log-likelihood decreased by %.3e.", iter, improv))
-        if (improv >= 0 && improv < tol) {
-          logf(1, "Converged at iter %d: Δℓ = %.3e\n", iter, improv)  # [KEEP]
-          Tau_final <- update_tau(Y = Y, Xi = Xi, Zi = Zi, 
-                                  pi_ik = pi_ik, C = C, cov_pred = cov_pred, 
-                                  params = params, include_const = TRUE)$Tau
-          
-          # trim & return
-          loglik_hist   <- loglik_hist[1:iter]
-          lcm_iter_hist <- lcm_iter_hist[1:iter, , drop = FALSE]
-          return(list(
-            covariate_scaling = lcm_design$covariate_scaling,
-            parameter_scale = "standardized", active_scale = "standardized",
-            active = NULL,
-            params = params,
-            Tau    = Tau_final,
-            loglik_hist   = loglik_hist,
-            lcm_iter_hist = lcm_iter_hist,
-            penalty_total_hist = if (penalty) penalty_total_hist[1:iter] else NULL,
-            loglik_pen_hist    = if (penalty) loglik_pen_hist[1:iter] else NULL,
-            init   = init,
-            iter   = iter
-          ))
-        }
-      }
-      ll_prev  <- ll_new           
-      obj_prev <- ll_new           
-      next
-    }
-    
     # ===== M1 step -- penalized fit =====
     iter_k1 <- integer(K)
     iter_k2 <- integer(K)
@@ -365,10 +291,7 @@ fit_emm <- function(
         
         Debug = Debug,
         verbose = FALSE,
-        
-        freeze_beta   = !allow_beta,
-        freeze_theta  = !allow_theta,
-        freeze_sigma2 = !allow_sigma2,
+        update_variances = TRUE,
         
         beta_init   = params$beta[[k]],
         theta_init  = params$Psi[[k]],
@@ -394,12 +317,11 @@ fit_emm <- function(
     
     if (!emm) {
       for (k in 1:K) {
-        if (allow_beta)   params$beta[[k]] <- beta_m1[[k]]
-        if (allow_theta)  params$Psi[[k]]  <- Psi_m1[[k]]
-        if (allow_sigma2) params$sigma2[k] <- sigma2_m1[k]
+        params$beta[[k]] <- beta_m1[[k]]
+        params$Psi[[k]] <- Psi_m1[[k]]
+        params$sigma2[k] <- sigma2_m1[k]
       }
     }
-    
     
     # ---- EMM pre-check after M1: decide whether M2 is allowed ----
     m1_hard_class <- logical(K)
@@ -539,11 +461,8 @@ fit_emm <- function(
           
           Debug = Debug,
           verbose = FALSE,
+          update_variances = !emm_beta_only,
           
-          
-          freeze_beta   = !allow_beta,
-          freeze_theta  = if (emm_beta_only) TRUE else !allow_theta,
-          freeze_sigma2 = if (emm_beta_only) TRUE else !allow_sigma2,
           
           # initialize from M1 results
           beta_init   = beta_m1[[k]],
@@ -553,9 +472,9 @@ fit_emm <- function(
         
         iter_k2[k] <- if (!is.null(fit2_k$iter)) as.integer(fit2_k$iter) else NA_integer_
         
-        if (allow_beta)   params$beta[[k]] <- as.numeric(fit2_k$beta)
-        if (!emm_beta_only && allow_theta)  params$Psi[[k]]  <- as.matrix(fit2_k$theta)
-        if (!emm_beta_only && allow_sigma2) params$sigma2[k] <- as.numeric(fit2_k$sigma2)
+        params$beta[[k]] <- as.numeric(fit2_k$beta)
+        params$Psi[[k]] <- as.matrix(fit2_k$theta)
+        params$sigma2[k] <- as.numeric(fit2_k$sigma2)
         
         # if beta-only debiasing, keep theta/sigma2 from M1
         if (emm_beta_only) {

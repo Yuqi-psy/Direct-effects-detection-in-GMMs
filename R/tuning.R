@@ -16,7 +16,7 @@ tune_psr <- function(
     pre_lambdas = NULL,
     warm_start = TRUE,
     seed = NULL,
-    lcm_design = NULL, active_tol = 1e-04
+    lcm_design = NULL, active_tol = 1e-04, stall_control = list()
 ){
   
   # -----------------------------------
@@ -49,8 +49,9 @@ tune_psr <- function(
     fit_fulldie <- fit_gmm(
       y = y, ID = ID, data = data, K = K, max_iter = 1000, tol = 1e-06, 
       nstart = 10, seed = seed, verbose = T, Debug = F, a = a, class_covariates = class_covariates, 
-      growth_covariates = growth_covariates, cov_pred = cov_pred, free_mode = "pi_beta_sigma2_theta", 
-      penalty = FALSE, init_params = init_ps, active = NULL, Lambda = NULL, lcm_design = data_design)
+      growth_covariates = growth_covariates, cov_pred = cov_pred, 
+      penalty = FALSE, init_params = init_ps, active = NULL, Lambda = NULL, lcm_design = data_design,
+      stall_control = stall_control)
     
   } else {
     fit_fulldie <- prefit
@@ -134,11 +135,11 @@ tune_psr <- function(
       class_covariates = class_covariates,
       growth_covariates = growth_covariates,
       cov_pred = cov_pred,
-      free_mode = "pi_beta_sigma2_theta",
       penalty = TRUE,
       init_params =  if (warm_start) pen_start else fit_fulldie$params,
       active = NULL,
       Lambda = rep(lam_j, K), 
+      stall_control = stall_control,
       active_tol = active_tol, 
       lcm_design = data_design
     )
@@ -153,7 +154,9 @@ tune_psr <- function(
       index = j,
       lambda = lam_j,
       signature = sig_j,
-      active = active_j
+      active = active_j,
+      stop_reason = fit_pen$stop_reason,
+      stall_info = fit_pen$stall_info
     )
     last_j <- j
     
@@ -223,9 +226,9 @@ tune_psr <- function(
     fit_refit <- fit_gmm(
       y = y, ID = ID, data = data, K = K, max_iter = 1000, tol = 1e-06, 
       nstart = 1, seed = NULL, verbose = FALSE, Debug = FALSE, a = a, class_covariates = class_covariates, 
-      growth_covariates = growth_covariates, cov_pred = cov_pred, free_mode = "pi_beta_sigma2_theta", 
-      penalty = FALSE, init_params = cand$params, active = cand$active, Lambda = NULL, lcm_design = data_design)
-    
+      growth_covariates = growth_covariates, cov_pred = cov_pred,
+      penalty = FALSE, init_params = cand$params, active = cand$active, Lambda = NULL, lcm_design = data_design,
+      stall_control = stall_control)
     
     ll_refit <- tail(fit_refit$loglik_hist, 1)
     p_active <- sum(unlist(cand$active))
@@ -254,8 +257,13 @@ tune_psr <- function(
     signature = sapply(refit_candidates, `[[`, "signature"),
     p_active = p_active_vec,
     loglik = ll_vec,
-    BIC_pen = bic_vec
+    BIC_pen = bic_vec,
+    stop_reason = vapply(refit_fits, `[[`, character(1), "stop_reason")
   )
+  selection_provisional <- isFALSE(fit_fulldie$converged) ||
+    identical(fit_fulldie$status, "boundary_stop") ||
+    any(vapply(path_summary, function(x) x$stop_reason != "converged", logical(1))) ||
+    any(refit_summary$stop_reason != "converged")
   
   
   out <- list(
@@ -263,8 +271,8 @@ tune_psr <- function(
     fit_fulldie = fit_fulldie, prep = data_design, lambda_max_global = lam_info$lambda_max_global, 
     lambda_max_k = lam_info$lambda_max_k, lambda_seq = lambda_seq, path_summary = path_summary, refit_candidates = refit_candidates, 
     refit_fits = refit_fits, refit_summary = refit_summary, best_index = best_index, best_lambda = best_lambda, 
-    best_fit = best_fit)
-
+    best_fit = best_fit, selection_provisional = selection_provisional)
+  
   
   return(out)
 }
@@ -328,7 +336,6 @@ tune_emm <- function(
       class_covariates = class_covariates,
       growth_covariates = growth_covariates,
       cov_pred = cov_pred,
-      free_mode = "pi_beta_sigma2_theta",
       penalty = FALSE,
       init_params = NULL,
       active = NULL,
@@ -423,7 +430,6 @@ tune_emm <- function(
       class_covariates = class_covariates,
       growth_covariates = growth_covariates,
       cov_pred = cov_pred,
-      free_mode = "pi_beta_sigma2_theta",
       penalty = TRUE,
       init_params = if (warm_start) pen_start else fit_nodie$params,
       active = NULL,
